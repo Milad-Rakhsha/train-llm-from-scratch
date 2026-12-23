@@ -94,6 +94,11 @@ def model_to_save(model, use_lora: bool):
 
 def main():
     cfg, _ = parse_config_with_json(SFTConfig, "configs/sft.json")
+    train(cfg)
+
+
+def train(cfg: SFTConfig) -> None:
+    """Fine-tune with a resolved configuration, including checkpoint-specific model settings."""
     ctx = ddp_setup(cfg.device)
     set_seed(cfg.seed + ctx.rank)
 

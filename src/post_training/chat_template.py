@@ -1,12 +1,9 @@
 """
 Chat formatting + loss masking for post-training.
 
-The repo's tokenizer is tiktoken ``r50k_base``, whose ONLY special token is
-``<|endoftext|>`` (id 50256). We therefore cannot register new special tokens for
-chat roles. Instead we use plain-text role markers that simply tokenize as ordinary
-multi-token strings -- the model learns them during SFT just like any other text.
-``<|endoftext|>`` (EOT) is reused as the turn/sequence terminator and the single
-generation stop token.
+Chat roles are ordinary text, not special tokens. The default tokenizer is
+tiktoken ``r50k_base``. For a custom vocabulary, pass the checkpoint tokenizer to
+``encode_chat`` and ``encode_prompt``. Its EOT id terminates each turn.
 
 Conversation format (one user turn -> one assistant turn)::
 
@@ -35,6 +32,8 @@ from functools import lru_cache
 
 import tiktoken
 
+from src.tokenizer import Tokenizer
+
 # tiktoken r50k_base end-of-text id; the only true special token and our stop token.
 EOT_ID = 50256
 
@@ -53,11 +52,6 @@ ANSWER_OPEN, ANSWER_CLOSE = "<answer>", "</answer>"
 def get_tokenizer() -> tiktoken.Encoding:
     """Return the shared r50k_base encoder (cached so we build it once)."""
     return tiktoken.get_encoding("r50k_base")
-
-
-def _encode_ordinary(text: str) -> list[int]:
-    """Encode text as ordinary tokens (no special-token handling)."""
-    return get_tokenizer().encode_ordinary(text)
 
 
 def _header_for(role: str) -> str:
@@ -95,18 +89,21 @@ def render_chat(messages: Iterable[dict], add_generation_prompt: bool = False) -
 def encode_chat(
     messages: Iterable[dict],
     add_generation_prompt: bool = False,
+    *,
+    tokenizer: Tokenizer | None = None,
 ) -> tuple[list[int], list[int]]:
     """
     Tokenize a conversation and build an aligned per-token loss mask.
 
     The mask is 1 over assistant content (and its terminating EOT) and 0 everywhere
     else (role markers, user/system content). When ``add_generation_prompt`` is True
-    the conversation ends with an ``<|assistant|>\\n`` header and no completion, so the
-    returned mask is all zeros -- this is the prompt form used for rollouts.
+    the conversation ends with an ``<|assistant|>\\n`` header without a completion.
+    Earlier assistant turns retain their loss masks.
 
     Returns:
         (ids, loss_mask) as equal-length python lists of ints.
     """
+    tok = get_tokenizer() if tokenizer is None else tokenizer
     ids: list[int] = []
     mask: list[int] = []
 
@@ -114,31 +111,31 @@ def encode_chat(
         role = m["role"]
         # Role header: always masked out (the model should not be trained to emit it,
         # and at rollout time it is part of the fixed prompt).
-        header_ids = _encode_ordinary(_header_for(role))
+        header_ids = tok.encode_ordinary(_header_for(role))
         ids.extend(header_ids)
         mask.extend([0] * len(header_ids))
 
-        content_ids = _encode_ordinary(m["content"])
+        content_ids = tok.encode_ordinary(m["content"])
         is_completion = role == "assistant"
         ids.extend(content_ids)
         mask.extend([1 if is_completion else 0] * len(content_ids))
 
         # Turn terminator. Trained on (mask=1) only when it closes an assistant turn,
         # so the model learns to stop.
-        ids.append(EOT_ID)
+        ids.append(tok.eot_token)
         mask.append(1 if is_completion else 0)
 
     if add_generation_prompt:
-        header_ids = _encode_ordinary(ASSISTANT_HEADER)
+        header_ids = tok.encode_ordinary(ASSISTANT_HEADER)
         ids.extend(header_ids)
         mask.extend([0] * len(header_ids))
 
     return ids, mask
 
 
-def encode_prompt(messages: Iterable[dict]) -> list[int]:
+def encode_prompt(messages: Iterable[dict], *, tokenizer: Tokenizer | None = None) -> list[int]:
     """Token ids for the prompt form (ends in the assistant header, ready to generate)."""
-    ids, _ = encode_chat(messages, add_generation_prompt=True)
+    ids, _ = encode_chat(messages, add_generation_prompt=True, tokenizer=tokenizer)
     return ids
 
 
