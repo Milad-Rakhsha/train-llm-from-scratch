@@ -99,6 +99,18 @@ Coverage by poet:
 
 ---
 
+## 4b. PersianML/persian-text-corpus (phase 5 web text) 🆕
+
+| | |
+|---|---|
+| **Source** | https://huggingface.co/datasets/PersianML/persian-text-corpus (MIT license) |
+| **What** | 24.6 GB, 28 parquet shards, ~14.7M scraped Persian web documents (articles, essays, news), single `text` column, mean ~2,000 chars/doc |
+| **Quality measured** | 96.6% pass our quality filter on a 200k-row sample; 88% usable+unique across shards 0–6 (433k of 3.67M dropped) |
+| **Used for** | **Pretraining phase 5** |
+| **Script** | `scripts/prepare_phase5_data.py` (shards 0–6 so far; rest of the 28 available for phase 6+) |
+
+Encoded: `data/fa/phase5/train.h5` — **2,460,866,283 tokens** (3.14M web docs + Ganjoor ×2), the current largest pretraining set (~40× phase 4). |
+
 ## 5. Downloaded-but-unused (candidates for later stages)
 
 | Source | File | Rows | Notes |
@@ -134,6 +146,8 @@ Flat token streams from §1+§2, encoded with §3 BPE. Checkpoints in `models/`:
 ---
 
 ## 7. Reproduce everything
+
+(All pretraining uses `KMP_DUPLICATE_LIB_OK=TRUE` on this laptop's Homebrew Python.)
 
 ```bash
 # 1. Pretraining data (phases 1–3)
