@@ -50,7 +50,7 @@ PROSE = (
 POETRY = ("hafez/ghazal", "ferdousi/shahname", "moulavi/masnavi")
 EXTRA_PROSE = ("hojviri/kashfol-mahjoob", "moulavi/fhmfh", "moulavi/7m")
 EXTRA_VERSE = ("moulavi/shams", "nezami/5ganj", "saadi/boostan", "attar/manteghotteyr")
-WIKI_BUDGET = {1: 2_000_000, 2: 14_000_000, 3: 62_000_000}
+WIKI_BUDGET = {1: 2_000_000, 2: 14_000_000, 3: 62_000_000, 4: 120_000_000}
 LETTERS = str.maketrans("كي", "کی")
 Doc = tuple[str, str]  # source URL and text
 Source = tuple[str, Iterable[Doc], int | None]  # domain, documents from one work, character budget
@@ -130,7 +130,25 @@ def ganjoor_database(raw: Path) -> Iterator[sqlite3.Connection]:
             yield db
 
 
+def ganjoor_all_docs(db: sqlite3.Connection) -> list[Doc]:
+    """Every poem of every work, all verse positions (-1, 0, 1) in order."""
+    rows = db.execute(
+        "SELECT p.url, v.vorder, v.position, v.text FROM poem p "
+        "JOIN verse v ON v.poem_id = p.id ORDER BY p.id, v.vorder"
+    )
+    docs = []
+    for url, group in groupby(rows, key=lambda row: row[0]):
+        text = normalize("\n".join(line for _, _, _, line in group))
+        if text:
+            docs.append((url, text))
+    return docs
+
+
 def literary_sources(raw: Path, phase: int) -> Iterator[Source]:
+    if phase == 4:
+        with ganjoor_database(raw) as db:
+            yield "poetry", ganjoor_all_docs(db), None
+        return
     prose = PROSE if phase == 1 else PROSE + EXTRA_PROSE
     verse = POETRY if phase < 3 else POETRY + EXTRA_VERSE
     with ganjoor_database(raw) as db:
@@ -219,9 +237,10 @@ def main() -> None:
     parser.add_argument(
         "--phase",
         type=int,
-        choices=(1, 2, 3),
+        choices=(1, 2, 3, 4),
         default=1,
-        help="1: baseline and validation data (default); 2: 13M training data; 3: 77M training data.",
+        help="1: baseline and validation data (default); 2: 13M training data; "
+        "3: 77M training data; 4: full corpus (120M wiki chars + every Ganjoor work).",
     )
     phase = parser.parse_args().phase
     out = Path("data/fa")
