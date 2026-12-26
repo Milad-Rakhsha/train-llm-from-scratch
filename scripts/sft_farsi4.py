@@ -81,7 +81,11 @@ class PersianSFTConfig(SFTConfig):
     t_context_length: int
 
 
-def training_config(cfg: dict, base: Path, out: Path, data: Path) -> PersianSFTConfig:
+def training_config(
+    cfg: dict, base: Path, out: Path, data: Path, *, epochs: int = 1,
+    train_file: str = "qa_train.h5", dev_file: str = "qa_val.h5", eval_steps: int = 200,
+    max_steps: int = -1,
+) -> PersianSFTConfig:
     if cfg["arch"] != "modern":
         raise ValueError("Expected a modern Persian checkpoint")
     model_keys = {f.name for f in fields(ModernConfig)} | {"arch", "tokenizer", "t_context_length"}
@@ -90,13 +94,15 @@ def training_config(cfg: dict, base: Path, out: Path, data: Path) -> PersianSFTC
         **architecture,
         pretrained_ckpt=str(base),
         out_ckpt=str(out),
-        data_path=str(data / "qa_train.h5"),
-        dev_path=str(data / "qa_val.h5"),
+        data_path=str(data / train_file),
+        dev_path=str(data / dev_file),
         log_dir="logs/fa",
         seed=42,
         batch_size=16,
         grad_accum=1,
-        epochs=1,
+        epochs=epochs,
+        eval_steps=eval_steps,
+        max_steps=max_steps,
         warmup_steps=20,
         lr=5e-5,
         min_lr=5e-6,
@@ -123,17 +129,20 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("base", type=Path)
     parser.add_argument("out", type=Path)
+    parser.add_argument("--train-size", type=int, default=8192,
+                        help="Answerable PQuAD training examples to pack (must fit the window)")
+    parser.add_argument("--epochs", type=int, default=1, help="Supervised training epochs")
     args = parser.parse_args()
     if args.out.exists():
         raise SystemExit(f"Existing checkpoint: {args.out}")
     config = model_config_from_checkpoint(load_checkpoint(args.base))
-    cfg = training_config(config, args.base, args.out, OUT)
+    cfg = training_config(config, args.base, args.out, OUT, epochs=args.epochs)
     tok = tokenizer_from_spec(cfg.tokenizer)
     if not isinstance(tok, BPETokenizer) or tok.n_vocab != cfg.vocab_size:
         raise ValueError("Expected a matching Persian BPE")
     window = min(cfg.context_length, cfg.t_context_length)
     dev = sample("Validation", 512, tok, window)
-    train_rows = sample("Train", 8192, tok, window)
+    train_rows = sample("Train", args.train_size, tok, window)
     if {tuple(ids[: mask.index(1)]) for ids, mask in dev}.intersection(
         tuple(ids[: mask.index(1)]) for ids, mask in train_rows
     ):

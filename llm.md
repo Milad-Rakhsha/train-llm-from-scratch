@@ -992,3 +992,225 @@ I would start with reviewed human explanations, then experiment with carefully f
 **I would not increase the model size yet.** This experiment could tell us whether our existing 86M-parameter model can move beyond text completion toward meaningful literary assistance.
 
 The datasets and review index are saved locally. No new training has been started.
+
+---
+
+# Progress update — 200M base model and two SFT assistants (December 26)
+
+This section records the completed Phase-4 training at the 200M scale, the two
+supervised fine-tunes built on it, the operational lessons learned, and exact
+reproduction commands for every final checkpoint.
+
+## 1. What was trained
+
+### 1.1 The base model — `models/fa/phase4/base.pt`
+
+A **207,653,888-parameter** modern-architecture model (RoPE, RMSNorm, SwiGLU,
+GQA, tied embeddings) trained on the Persian phase-4 corpus.
+
+| Setting | Value |
+|---|---|
+| n_embed / n_head / n_blocks | 1024 / 16 / 16 |
+| ffn_hidden (SwiGLU) | 2688 |
+| Vocabulary | 4,096 (shared phase-1..3 BPE, `data/fa/tokenizer.json`; EOT is token 4095) |
+| Context | 256 |
+| Steps | 50,000 (batch 40, bf16 AMP, seed 42) |
+| LR | 1.5e-4, 10x decay to 1.5e-5 at step 40,000 |
+| Data | `data/fa/phase4/train.h5` — 59.9M tokens, ~8.5 passes (512M tokens consumed) |
+| Hardware | one RTX 5080 16 GB, ~9 h wall clock, ~31k tokens/s |
+
+Note on the phase-4 data as used: `data/fa/phase4/train.h5` was built by
+`scripts/prepare_farsi_data.py --phase 4` — a 120M-character Wikipedia budget
+plus **every** Ganjoor work (all verse positions), packed with the **shared
+4,096-token BPE** (its embedded tokenizer spec contains only `` — no
+style-control tokens). It is *not* the 16,384-vocabulary + control-token
+variant that `scripts/prepare_farsi4.py pack` produces; that variant was
+never used for this model. Sources and licenses are in `FARSI-DATA.md`.
+
+**Loss curve** (full history stored inside the checkpoint under `losses`;
+exports in `logs/fa/phase4_losses.json`, plots `phase4_loss_curve.png`,
+`phase4_loss_curve_zoom.png`, log-scale `phase4_loss_curve_log.png`):
+
+| Step | Train loss (2048-step avg) |
+|---:|---:|
+| 0 | 8.54 |
+| 10,000 | 2.93 |
+| 30,000 | 2.27 |
+| 40,000 (LR decay) | 2.26 |
+| 48,834 | **1.506 (minimum)** |
+| 49,999 | 1.514 |
+
+Final `train_loss` 1.42; `dev_loss` 3.91 on `data/fa/mixed/val.h5` (different
+mixture and no control tokens, so inflated relative to train — it is a domain
+confound, not a pure overfitting signal). The run was interrupted once at ~82%
+(step 41,000) and resumed with `--resume latest` (checkpoints every 1,000 steps,
+keep last 2); the trainer skips consumed batches on resume.
+
+The tail is flat at noise level (last pass-equivalent gained ~0.01 nats), and
+with ~8.5 passes the 60M-token corpus is exhausted: **more epochs of phase-4
+data are not worth it.** The identified levers, in order of value, are (a)
+fresh data — the 2.46B-token `data/fa/phase5/train.h5`, built by
+`scripts/prepare_phase5_data.py` from **PersianML/persian-text-corpus** (MIT
+license, shards 0–6, ~96% pass the quality filter) already deduped and mixed
+with Ganjoor classical text (details in `FARSI-DATA.md` §4b), and (b) the 256 → 1024 context upgrade
+from the phase-7 roadmap. A 100k-step phase-5 continuation plus a 12k-step
+context anneal is estimated at ~13–15 GPU-hours on the same 5080.
+
+### 1.2 The passage-QA model — `models/fa/phase4/qa.pt`
+
+`scripts/sft_farsi4.py` fine-tunes the base on PQuAD (AUT-NLP,
+`data/raw/fa/pquad/Dataset/`) in the `متن: …\nپرسش: …` chat format, answer span
++ EOT supervised. Only **16,502 of ~57k training questions fit the 256-token
+window** (long passages are skipped by the packer) — the window, not the data,
+limits QA SFT.
+
+| Run | Examples × epochs | Result |
+|---|---|---|
+| `qa_8k_1ep.pt` | 8,192 × 1 (512 steps, ~70 s) | answer NLL 4.949 → **0.944**; greedy exact **35/512** |
+| `qa.pt` (final) | 16,502 × 3 (3,094 steps, ~10 min) | dev_loss 0.96 → **~0.79**, plateaued by step ~1,000 (later epochs memorize: train loss 0.12) |
+
+Generation: `python scripts/generate_farsi4.py models/fa/phase4/qa.pt "QUESTION" --context "PASSAGE"`
+(greedy, `top_k=1` in QA mode; single short span out by design — PQuAD is extractive).
+
+### 1.3 The literary assistant — `models/fa/phase4/poem.pt`
+
+`scripts/sft_poem_farsi.py` fine-tunes the base on the pre-packed literary
+instruction set `data/fa/poem_sft/{train,dev}.h5` (441,639 / 9,013 rows of
+256 tokens; standard `### User:` / `### Assistant:` chat template; loss mask
+on assistant content + terminating EOT). The data comes from the Ganjoor
+«برگِردان به زبان ساده» couplet summaries (451k pairs; `scrape_ganjoor_summaries.py`
++ `prepare_poem_sft_data.py`, see `FARSI-DATA.md` §4). Tasks: verse → modern
+Persian, classical prose → modern Persian, literary Q&A.
+
+(An earlier laptop trainer, `scripts/train_poem_sft.py`, fine-tunes the
+**student** checkpoint on the same data on MPS — it produced
+`models/student_phase3_sft.pt`, not this model. `sft_poem_farsi.py` is the
+GPU/DDP-pipeline version for the 200M phase-4 base.)
+
+One full epoch = 27,600 steps (~1 h): **dev_loss 2.49 → 1.72**, still declining
+at the end — a second epoch is a cheap, available improvement.
+
+Honest demo read-out (greedy):
+
+| Task | Verdict |
+|---|---|
+| Prose modernization («منت خدای را…») | good, close to reference |
+| Verse modernization (Ferdowsi «توانا بود…») | format right, explanation circular |
+| Literary Q&A («پیر مغان») | confused |
+
+The conversational format is fully learned (modern Persian, clean EOT stops);
+content quality is bounded by the 200M base and by partly-synthetic explanations.
+
+## 2. Operational lessons
+
+1. **One training process at a time, always.** Two concurrent SFT runs raced on
+   the same `qa_train.h5`: the losing process truncated the file mid-run, and the
+   winner silently trained on empty batches — **train loss exactly 0.0000, frozen
+   dev loss** is the signature of a masked-out/empty batch, not of convergence.
+   The poisoned checkpoint was quarantined as `qa.pt.racy-broken` (delete it).
+2. Preflight the packed data before any long run: `h5py` key is `tokens`, max id
+   must be < `vocab_size`, and (for SFT) `loss_mask` must sum > 0.
+3. `HDF5_USE_FILE_LOCKING=FALSE` sidesteps spurious `BlockingIOError` lock
+   failures on single-process runs.
+4. Long runs are cheap to interrupt: checkpoints every 1,000 steps with keep-2
+   rotation; resume with the same command plus `--resume latest`.
+5. Loss history is stored inside the checkpoint (`losses` list), so curves can be
+   reconstructed and plotted after the fact even when nothing was teed to a log.
+
+## 3. Reproduction — from repo checkout to final checkpoints
+
+Hardware: one CUDA GPU with ≥12 GB (trained on an RTX 5080 16 GB); ~10 GB disk
+for data, ~15 GB for checkpoints. Data directories `data/` and `models/` are not
+in git — copy them from the working machine or rebuild as noted in 3.1.
+
+### 3.1 Environment
+
+```bash
+uv venv && source .venv/bin/activate
+uv pip install torch --index-url https://download.pytorch.org/whl/cu128
+uv pip install h5py pyarrow            # data packing + PQuAD download
+uv pip install -r requirements.txt     # repo tooling
+```
+
+### 3.2 Required data on disk
+
+```
+data/fa/tokenizer.json              # 4,096-vocab BPE (3839 merges + EOT)
+data/fa/phase4/train.h5             # 59.9M tokens, max token id 4095
+data/fa/mixed/val.h5                 # validation stream (base-model dev loss)
+data/fa/poem_sft/{train,dev}.h5      # packed literary instructions
+
+data/raw/fa/pquad/Dataset/{Train,Validation}.json   # downloaded+cached on first SFT run
+```
+
+### 3.3 Base model (~9 h)
+
+```bash
+CUDA_VISIBLE_DEVICES=0 bash scripts/train_farsi4_200m.sh
+# interrupted? rerun with:  bash scripts/train_farsi4_200m.sh --resume latest
+```
+
+Expected: `Total number of parameters: 207,653,888`, final 2048-step-average
+train loss ≈ 1.51. Output `models/fa/phase4/base.pt`.
+
+### 3.4 QA SFT (~10 min)
+
+```bash
+HDF5_USE_FILE_LOCKING=FALSE python -u scripts/sft_farsi4.py \
+    models/fa/phase4/base.pt models/fa/phase4/qa.pt \
+    --train-size 16502 --epochs 3
+```
+
+Expected final lines: base `NLL=4.949…`, SFT `NLL≈0.9`, greedy exact ≈ 35–70/512
+(depends on how many epochs — the 16.5k×3 run reached dev_loss ≈ 0.79).
+Output `models/fa/phase4/qa.pt`.
+
+### 3.5 Literary SFT (~1 h)
+
+```bash
+HDF5_USE_FILE_LOCKING=FALSE python -u scripts/sft_poem_farsi.py \
+    models/fa/phase4/base.pt models/fa/phase4/poem.pt
+# quick taste instead: append --max-steps 5000   (complete but shortened schedule)
+```
+
+Expected: dev_loss 2.49 → ≈1.72 over one epoch. Output `models/fa/phase4/poem.pt`.
+
+### 3.6 Sanity-check / evaluation
+
+```bash
+# bits-per-byte of the base model on the held-out domains
+python scripts/eval_farsi4.py models/fa/phase4/base.pt
+
+# extractive QA (single-span answers, greedy)
+python scripts/generate_farsi4.py models/fa/phase4/qa.pt "پایتخت ایران کدام شهر است؟" \
+    --context "تهران، پایتخت و بزرگ‌ترین شهر ایران است."
+
+# literary chat: see the encode_prompt snippet in the sft_poem_farsi.py discussion
+```
+
+### 3.7 Checkpoint inventory
+
+| File | Size | What it is |
+|---|---:|---|
+| `models/fa/phase4/base.pt` | 2.4 GB | 200M base (includes optimizer state) |
+| `models/fa/phase4/qa.pt` | 2.4 GB | QA SFT, 16,502 × 3 epochs |
+| `models/fa/phase4/qa_8k_1ep.pt` | 2.4 GB | earlier 8,192 × 1 QA run (kept for comparison) |
+| `models/fa/phase4/poem.pt` | 2.4 GB | literary SFT, 1 epoch over 441,639 rows |
+| `models/fa/phase4/qa.pt.racy-broken` | 2.4 GB | corrupted by the §2.1 race — delete |
+
+All `.pt` files are **too large for git** (GitHub caps files at 100 MB, and
+Git LFS at 2 GB per file with 1 GB free storage). The plan is to publish slim,
+weights-only exports (strip optimizer state → ~830 MB fp32, or ~415 MB as bf16)
+to a Hugging Face Hub model repo and link them here; the raw `.pt` training
+checkpoints stay on local disk and backups.
+
+## 4. Next steps (updated roadmap)
+
+| Priority | Item | Est. cost |
+|---|---|---|
+| 1 | Publish weights to Hugging Face Hub (slim, weights-only exports) and link from the README | hours |
+| 2 | Phase-5 fresh-data continuation: `data/fa/phase5/train.h5` is already deduped/filtered (PersianML, MIT) — run ~100k steps at low LR (~1e-4) from `base.pt` | ~9 GPU-h |
+| 3 | Phase-7 context anneal 256 → 1024 (~12k steps) — unlocks ~40k more PQuAD examples and long poems | ~2–3 GPU-h |
+| 4 | Redo both SFTs on the stronger base | ~2 GPU-h |
+| 5 | Second epoch on `poem_sft` (dev loss was still falling) | ~1 GPU-h |
+| 6 | Phase-10: interactive Streamlit chat for the poem model | hours |
