@@ -1,6 +1,6 @@
 # Moving the Persian LLM project to another machine
 
-Git carries source code and documentation. The project’s datasets, logs, and model checkpoints are gitignored local artifacts; moving the repository alone does **not** move them. For data sources, licenses, and rebuild commands, see [`FARSI-DATA.md`](FARSI-DATA.md). For training recipes and results, see [`llm.md`](llm.md).
+Git carries source code and documentation. The project’s datasets, logs, and model checkpoints are gitignored local artifacts; moving the repository alone does **not** move them. For data sources, licenses, and rebuild commands, see [`FARSI-DATA.md`](FARSI-DATA.md). For training recipes and results, see [`FARSI-EXPERIMENTS.md`](FARSI-EXPERIMENTS.md).
 
 ## 1. Get the code and environment
 
@@ -104,4 +104,4 @@ python scripts/generate_farsi4.py models/fa/phase4/qa.pt \
 
 ## 5. Reproduce by retraining
 
-The commands in `llm.md` and `FARSI-DATA.md` rebuild data and train equivalent checkpoints. They do **not** fetch the existing `.pt` files, and GPU/runtime nondeterminism means a retrained checkpoint is not guaranteed to be bit-for-bit identical. Preserve the original files separately if exact checkpoint identity matters.
+The commands in `FARSI-EXPERIMENTS.md` and `FARSI-DATA.md` rebuild data and train equivalent checkpoints. They do **not** fetch the existing `.pt` files, and GPU/runtime nondeterminism means a retrained checkpoint is not guaranteed to be bit-for-bit identical. Preserve the original files separately if exact checkpoint identity matters.

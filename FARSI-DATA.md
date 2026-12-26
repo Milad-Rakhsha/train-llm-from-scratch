@@ -1,6 +1,6 @@
 # Persian data ledger
 
-This file is the source of truth for **data provenance, licenses, preparation, and derived data artifacts** in the Persian training track. Model configurations, training metrics, and final checkpoint locations belong in [`llm.md`](llm.md).
+This file is the source of truth for **data provenance, licenses, preparation, and derived data artifacts** in the Persian training track. Model configurations, training metrics, and final checkpoint locations belong in [`FARSI-EXPERIMENTS.md`](FARSI-EXPERIMENTS.md).
 
 > Data and model artifacts under `data/` and `models/` are local, gitignored files. Git contains the preparation code and these instructions, not the artifacts themselves.
 
@@ -86,7 +86,7 @@ python scripts/scrape_ganjoor_summaries.py
 python scripts/prepare_poem_sft_data.py --base models/fa/phase4/base.pt
 ```
 
-The scraper is resumable. Rebuilding the packed data needs the raw summaries and a checkpoint with the desired tokenizer/context configuration. See [`llm.md`](llm.md) for the actual training command and results.
+The scraper is resumable. Rebuilding the packed data needs the raw summaries and a checkpoint with the desired tokenizer/context configuration. See [`FARSI-EXPERIMENTS.md`](FARSI-EXPERIMENTS.md) for the actual training command and results.
 
 ### PQuAD QA data
 
@@ -94,4 +94,4 @@ No separate preprocessing command is required: `scripts/sft_farsi4.py` downloads
 
 ## Data and model distribution
 
-The raw data and derived HDF5 files are gitignored. The final `.pt` checkpoints are also gitignored and approximately 2.4 GB each because they contain training state. **Do not add them to ordinary Git.** To reproduce the runs on another machine, transfer the required data artifacts and checkpoints using an external drive or a model/artifact host; alternatively, rebuild the data and retrain using the recipes in [`llm.md`](llm.md). Check source licensing before publishing derived datasets or model weights.
+The raw data and derived HDF5 files are gitignored. The final `.pt` checkpoints are also gitignored and approximately 2.4 GB each because they contain training state. **Do not add them to ordinary Git.** To reproduce the runs on another machine, transfer the required data artifacts and checkpoints using an external drive or a model/artifact host; alternatively, rebuild the data and retrain using the recipes in [`FARSI-EXPERIMENTS.md`](FARSI-EXPERIMENTS.md). Check source licensing before publishing derived datasets or model weights.

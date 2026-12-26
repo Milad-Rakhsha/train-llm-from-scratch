@@ -8,11 +8,26 @@ Three checkpoints were trained from the 4K-token Persian BPE and the Phase-4 cor
 
 | Checkpoint | Stage | Training data | Current result |
 |---|---|---|---|
-| `models/fa/phase4/base.pt` | Base pretraining | `data/fa/phase4/train.h5` (59,890,139 tokens) | 207,653,888 parameters; 50,000 steps; checkpoint train loss 1.4195, mixed-validation loss 3.9074. |
-| `models/fa/phase4/qa.pt` | Extractive passage-QA SFT | PQuAD; 16,502 fitting training examples × 3 epochs | Training loss fell to 0.122; logged dev loss was 0.789 at step 3,000. This is short-answer extraction, not general chat. |
-| `models/fa/phase4/poem.pt` | Verse-explanation SFT | `data/fa/poem_sft/{train,dev}.h5` (441,639 / 9,013 rows) | One epoch, about 27,600 steps; dev loss decreased from 2.487 to 1.719 at step 27,000. |
+| `models/fa/phase4/base.pt` | Base pretraining | `data/fa/phase4/train.h5` (59,890,139 tokens); dev set `data/fa/mixed/val.h5` (216,629 tokens) | 207,653,888 parameters; 50,000 steps; next-token cross-entropy: checkpoint train loss 1.4195, mixed-validation loss 3.9074. |
+| `models/fa/phase4/qa.pt` | Extractive passage-QA SFT from the base | PQuAD: 16,502 fitting training examples × 3 epochs; 512 sampled validation examples | Masked answer-token cross-entropy: last logged train loss 0.122; PQuAD validation loss 0.789 at step 3,000. Final exact-match was not preserved. This is short-answer extraction, not general chat. |
+| `models/fa/phase4/poem.pt` | Verse-explanation SFT from the base | `data/fa/poem_sft/{train,dev}.h5` (441,639 / 9,013 packed rows) | Masked assistant-token cross-entropy on the held-out Ganjoor-derived dev rows decreased from 2.487 to 1.719 at step 27,000 during one epoch (~27,600 steps). |
 
-The exact final checkpoint artifacts are local files and are not in Git. Their approximate on-disk size is 2.4 GB each because the checkpoints retain training state. Use an artifact store or copy them to another machine; the commands below retrain, rather than download, the weights.
+The QA and verse-explanation checkpoints are **separate fine-tunes from the same base**, not sequential stages. The exact final checkpoint artifacts are local files and are not in Git. Their approximate on-disk size is 2.4 GB each because the checkpoints retain training state. Use an artifact store or copy them to another machine; the commands below retrain, rather than download, the weights.
+
+## Experiment history
+
+This is a compact chronology; the early-phase metrics below are recorded in the original experiment log and were not rerun for this report. Cross-entropy is in nats per predicted/supervised token. The Phase-4 base, QA, and poem losses use different datasets and masks, so compare them only within their own evaluation protocol.
+
+| Generation | Model / data | Recorded evaluation |
+|---|---|---|
+| Initial pipeline smoke test | 139,648 parameters; 200 steps on synthetic Persian weather reports | Validation loss 5.889 → 0.475. Demonstrated the pipeline only; it did not test general Persian ability. |
+| Phase 1 mixed-corpus model | 2.56M parameters; 1,200 steps; Wikipedia, prose, poetry | Mean held-out cross-entropy 4.806 across the three domain splits. |
+| Phase 2 | 13.08M parameters; 2,400 steps; expanded corpus | Mean held-out cross-entropy 4.063 on those same three domain splits. |
+| Phase 3 | 76.89M parameters; 4,000 steps; 25.40M-token corpus | Mean held-out cross-entropy 3.780 on the same three domain splits. Data and model size both changed, so the gain cannot be attributed to model size alone. |
+| Phase 4 — current 4K track | 207.65M parameters; 50,000 steps; 59.89M-token stream | `models/fa/phase4/base.pt`; mixed-validation loss 3.9074. This validation mixture differs from the earlier domain-specific evaluation. |
+| Post-training | Two independent SFT branches from the Phase-4 base: PQuAD QA and Ganjoor verse explanation | Checkpoint-specific dev results are in the current-status table above. |
+
+A separate 16K-vocabulary style-control pipeline also exists (`data/fa/phase4_controlled/`, `models/fa/phase4_controlled/`). It is a separate experiment, not the data or model lineage of the 207M checkpoints described here.
 
 ## Base pretraining
 
@@ -23,7 +38,7 @@ The exact final checkpoint artifacts are local files and are not in Git. Their a
 - 4,096-token BPE; 256-token context; batch size 40; bf16 AMP; seed 42.
 - 50,000 optimizer steps at LR 1.5e-4, decayed 10× at step 40,000.
 - 512M training tokens consumed, or about 8.5 passes over the 59.9M-token stream.
-- Trained on one RTX 5080 16 GB. Runtime was approximately nine hours on that machine.
+- Trained on one RTX 5080 16 GB. The run was interrupted and resumed, so elapsed wall-clock time is not a reliable single-run benchmark.
 
 The checkpoint stores the per-step loss history under `losses`. A 2,048-step moving average reached 1.506 at step 48,834 and was 1.514 at the final step. The checkpoint's `dev_loss=3.9074` is measured on `data/fa/mixed/val.h5`, a different data mixture from the Phase-4 training stream; do not interpret the train/dev gap as a clean same-distribution overfitting measurement.
 
