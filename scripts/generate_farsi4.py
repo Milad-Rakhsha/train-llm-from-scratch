@@ -1,6 +1,6 @@
 """Continue Persian text with a style control, or ask about a short passage using a QA model.
 
-python scripts/generate_farsi4.py models/fa/phase4/base.pt "در این جهان" --style rumi
+python scripts/generate_farsi4.py models/fa/phase4_controlled/base.pt "در این جهان" --style rumi
 python scripts/generate_farsi4.py models/fa/phase4/qa.pt "حافظ اهل کجا بود؟" --context "حافظ اهل شیراز بود."
 """
 

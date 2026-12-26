@@ -1,10 +1,11 @@
-"""Prepare the Phase 4 Persian corpus from the Phase 3 tokenizer training sample and original holdout.
+"""Prepare the style-controlled Phase 4 corpus from the Phase 3 sample and original holdout.
 
     python scripts/prepare_farsi4.py tokenizer
     python scripts/prepare_farsi4.py collect
     python scripts/prepare_farsi4.py pack
 
-Run from the repository root. The two input stages write separate artifacts under data/fa/phase4.
+Run from the repository root. Artifacts are written under data/fa/phase4_controlled,
+separate from the 4,096-vocabulary data/fa/phase4 corpus.
 Sources: Wikipedia contributors (20231101.fa), Ganjoor Desktop 2.81, and Ganjoor (گنجور),
 https://github.com/ganjoor/ganjoor-data (CC BY-NC-SA 4.0). Source URLs are retained per document.
 """
@@ -41,7 +42,9 @@ from src.tokenizer import EOT, BPETokenizer, tokenizer_spec
 
 ROOT = Path("data/fa")
 RAW = Path("data/raw/fa")
-OUT = ROOT / "phase4"
+# Keep this 16,384-vocabulary, style-controlled corpus separate from the
+# 4,096-vocabulary corpus produced by prepare_farsi_data.py --phase 4.
+OUT = ROOT / "phase4_controlled"
 REVISION = "f912d73a1acbf646a8638fffe21c9bbc75806102"
 AUTHORS = ("beyhaghi", "keikavus", "aroozi", "ghazzali", "daye", "hamid", "eynolghozat")
 POETS = (
@@ -234,14 +237,14 @@ def pack() -> None:
         print(name, stats[name], flush=True)
     stream = mix_blocks(groups, QUOTAS, tok.eot_token)
     total_docs = sum(v["documents"] for v in stats.values())
-    write_h5(OUT / "train.h5", stream, spec, "fa/phase4", total_docs)
+    write_h5(OUT / "train.h5", stream, spec, "fa/phase4_controlled", total_docs)
     held: dict[str, list[str]] = {name: [] for name in QUOTAS}
     for domain in ("wiki", "prose", "poetry"):
         for url, text in documents(ROOT / domain / "val.jsonl"):
             held[assign_style(domain, url)].append(text)
     val = np.concatenate([make_blocks(tok, name, texts) for name, texts in held.items() if texts])
     write_h5(
-        OUT / "val.h5", np.append(val.ravel(), np.int32(tok.eot_token)), spec, "fa/phase4", sum(map(len, held.values()))
+        OUT / "val.h5", np.append(val.ravel(), np.int32(tok.eot_token)), spec, "fa/phase4_controlled", sum(map(len, held.values()))
     )
     (OUT / "counts.json").write_text(json.dumps(stats, indent=2) + "\n", encoding="utf-8")
 

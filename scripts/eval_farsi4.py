@@ -1,6 +1,6 @@
 """Score the original Persian holdout across vocabularies and test poet tags.
 
-    python scripts/eval_farsi4.py models/fa/77m.pt models/fa/phase4/base.pt
+    python scripts/eval_farsi4.py models/fa/77m.pt models/fa/phase4_controlled/base.pt
 
 Bits per UTF-8 byte covers the same text in every model, without author hints.
 The separate tag test compares the same opening tokens with three different controls.

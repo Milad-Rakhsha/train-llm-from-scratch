@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
 # Resume ~200M Persian base-model training to 50,000 steps, then run SFT + eval.
 #
-# Stage 1 resumes from the newest checkpoint (currently step 41,000 / 50,000)
-# and writes models/fa/phase4/base.pt.
-# Stage 2 fine-tunes on PQuAD (Persian passage QA) -> models/fa/phase4/qa.pt.
-# Stage 3 evaluates bits/byte + poet tags and writes logs/fa/phase4-eval.json.
+# Stage 1 resumes from the newest periodic checkpoint and writes
+# models/fa/phase4/base.pt. Use only for an interrupted, unfinished base run.
+# Stage 2 fine-tunes on all 16,502 fitting PQuAD examples for 3 epochs.
+# Stage 3 evaluates the base and QA checkpoints and writes logs/fa/phase4-eval.json.
 #
 # Run once from the repo root:
 #   CUDA_VISIBLE_DEVICES=0 bash scripts/resume_and_sft_farsi4.sh
@@ -43,7 +43,7 @@ python -u scripts/train_transformer.py --preset small --arch modern --device cud
 echo "=== STAGE 1 done: $BASE ==="
 
 echo "=== STAGE 2: SFT on PQuAD (Persian passage QA) ==="
-python -u scripts/sft_farsi4.py "$BASE" "$SFT_OUT" 2>&1 | tee logs/fa/phase4-sft.log
+python -u scripts/sft_farsi4.py "$BASE" "$SFT_OUT" --train-size 16502 --epochs 3 2>&1 | tee logs/fa/phase4-sft.log
 
 echo "=== STAGE 2 done: $SFT_OUT ==="
 

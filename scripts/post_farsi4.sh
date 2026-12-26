@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Run after scripts/train_farsi4.sh from the repository root.
+# This is the older 16k-vocabulary, style-controlled Phase-4 workflow.
 set -euo pipefail
-out=models/fa/phase4
+out=models/fa/phase4_controlled
 if [[ ! -s "$out/base.pt" ]]; then
     echo "Missing final checkpoint: $out/base.pt" >&2
     exit 1

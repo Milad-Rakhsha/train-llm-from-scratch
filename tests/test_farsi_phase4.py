@@ -10,6 +10,13 @@ from scripts.prepare_farsi4 import additional_prose, assign_style, control, make
 from src.tokenizer import EOT, BPETokenizer
 
 
+def test_style_controlled_phase4_output_does_not_collide_with_4k_phase4() -> None:
+    from scripts.prepare_farsi4 import OUT
+
+    assert OUT == Path("data/fa/phase4_controlled")
+    assert OUT != Path("data/fa/phase4")
+
+
 def test_only_original_prose_is_included(tmp_path: Path) -> None:
     work = tmp_path / "beyhaghi"
     work.mkdir()
@@ -223,7 +230,7 @@ def test_checkpoint_order_does_not_undo_the_packing_shuffle(tmp_path: Path, monk
     )
     torch.save({"config": cfg, "model_state_dict": build_model(cfg).state_dict()}, "models/fa/77m.pt")
     main()
-    seed = load_checkpoint("models/fa/phase4/init.pt")["config"]["data_seed"]
+    seed = load_checkpoint("models/fa/phase4_controlled/init.pt")["config"]["data_seed"]
     groups = {tag: make_blocks(tok, tag, ["a" * 700], window=8) for tag in ("wiki", "prose")}
     stream = mix_blocks(groups, {"wiki": 600, "prose": 200}, tok.eot_token)
     path = OUT / "train.h5"

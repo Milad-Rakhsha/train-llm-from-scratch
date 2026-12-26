@@ -1,101 +1,107 @@
-# Dev Migration — macOS laptop → RTX 5080 Linux machine
+# Moving the Persian LLM project to another machine
 
-This repo is now committed at `36aef83` (branch `milad/farsi`) with the full Farsi
-pipeline in Git. Everything *code* moves via `git clone` / `git push`. The things
-Git can't carry are the big generated artifacts — those go on the hard drive.
+Git carries source code and documentation. The project’s datasets, logs, and model checkpoints are gitignored local artifacts; moving the repository alone does **not** move them. For data sources, licenses, and rebuild commands, see [`FARSI-DATA.md`](FARSI-DATA.md). For training recipes and results, see [`llm.md`](llm.md).
 
----
-
-## 1. Move via Git (the repo itself)
+## 1. Get the code and environment
 
 ```bash
-# on this laptop, when ready:
-git remote add <name> <your-git-remote>   # if not already pushed somewhere
-git push -u milad/farsi
-
-# on the 5080 machine:
-git clone <your-git-remote> train-llm-from-scratch
+git clone https://github.com/Milad-Rakhsha/train-llm-from-scratch.git
 cd train-llm-from-scratch
 git checkout milad/farsi
-pip install -e .          # editable install: config/, src/, data_loader/, ui/ on path
-pip install torch --index-url https://download.pytorch.org/whl/cu128   # Blackwell (sm_120) needs torch ≥ 2.7 / CUDA 12.8+
+
+uv venv
+source .venv/bin/activate
+# Install a CUDA-enabled PyTorch build appropriate for the host/driver.
+uv pip install torch --index-url https://download.pytorch.org/whl/cu128
+uv pip install -e .
+uv pip install pyarrow huggingface_hub
 ```
 
-## 2. Pack onto the hard drive (generated artifacts, ~2.7 GB total)
+Use a CUDA-capable GPU for the reported 200M training recipes. The original run used an RTX 5080 16 GB. CPU inference is possible but slow; training times will vary by GPU, storage, and software versions.
 
-Copy these paths **with their directory structure preserved** (relative to repo root):
+## 2. Choose what to transfer
 
-| Path | Size | What it is | Regenerable? |
-|---|---|---|---|
-| `models/student_phase4.pt` | 41 MB | **Best base checkpoint** (pretrained, 3.4M params) | expensive: 15k steps pretraining |
-| `models/student_phase4_sft.pt` | 14 MB | **Best SFT checkpoint** (poem interpreter, dev 3.06) | expensive: 12k SFT steps on top |
-| `models/student_phase3*.pt` | ~110 MB | Earlier bases + SFT rounds (history, optional) | yes |
-| `models/farsi_13m*.pt` | ~150 MB | 13M-param family (history, optional) | yes |
-| `data/fa/tokenizer.json` | 47 KB | **BPE tokenizer (vocab 4096)** — embedded in every checkpoint too | cheap to move, critical |
-| `data/fa/phase4/train.h5` | 227 MB | Phase-4 pretraining tokens (60M tokens) | ~30 min prep |
-| `data/fa/mixed/{train,val}.h5` + `.jsonl` | 19 MB | Phase-1 baseline + **val.h5 used as dev set for all pretraining evals** | cheap |
-| `data/fa/poetry/`, `data/fa/prose/` | 13 MB | Phase-1 domain splits (optional) | cheap |
-| `data/fa/poem_sft/{train,dev}.h5` | ~740 MB | **SFT pack** (441k verse→summary rows) | ~15 min prep |
-| `data/raw/fa/fa.parquet` | 284 MB | Persian Wikipedia dump shard 0 (source) | re-downloadable |
-| `data/raw/fa/ganjoor.s3db.zip` | 48 MB | Ganjoor full DB (source of all poetry) | re-downloadable |
-| `data/raw/fa/poem_sft/couplet_summaries.jsonl` | 224 MB | Scraped 451k couplet summaries (source of SFT pack) | ~2 h re-scrape (resumable) |
-| `data/raw/fa/poem_sft/poems.jsonl` | 196 MB | kakooch poems (unused candidate) | re-downloadable |
+### To run inference with the final models
 
-**Minimum viable set (≈1.4 GB):** `models/student_phase4*.pt` (2 files),
-`data/fa/tokenizer.json`, `data/fa/phase4/train.h5`, `data/fa/mixed/val.h5`,
-`data/fa/poem_sft/{train,dev}.h5`, `data/raw/fa/poem_sft/couplet_summaries.jsonl`.
+Copy these exact checkpoint files, preserving the paths:
 
-Everything under `data/raw/` is re-downloadable from public sources (see
-`FARSI-DATA.md` for every URL), and the h5 packs can be rebuilt with
-`scripts/prepare_farsi_data.py --phase 4` and `scripts/prepare_poem_sft_data.py` —
-so if the drive is tight, raw files are the first thing to drop.
+| Artifact | Approximate size | Description |
+|---|---:|---|
+| `models/fa/phase4/base.pt` | 2.44 GB | 207.65M-parameter base model |
+| `models/fa/phase4/qa.pt` | 2.44 GB | PQuAD passage-QA SFT checkpoint |
+| `models/fa/phase4/poem.pt` | 2.44 GB | Ganjoor verse-explanation SFT checkpoint |
 
-Suggested rsync (to an external drive mounted at `/Volumes/DRIVE`):
+Together they occupy about 7.3 GB. The tokenizer/config are embedded in the checkpoints, so generation does not require the HDF5 training files. `qa_8k_1ep.pt` is an earlier comparison run; it is not required. Do not transfer the checkpoint from the overlapping/zero-loss QA attempt as a valid result.
 
-```bash
-rsync -av --progress \
-  models/student_phase4.pt models/student_phase4_sft.pt \
-  /Volumes/DRIVE/train-llm/models/
+Use an external drive, object/artifact storage, or an appropriate model host. Do not add these files to normal Git: each is multi-GB and GitHub’s ordinary per-file limit is 100 MB. No Hugging Face model repository is currently configured by this project.
 
-rsync -av --progress \
-  data/fa/tokenizer.json \
-  data/fa/mixed/ data/fa/phase4/ data/fa/poem_sft/ \
-  /Volumes/DRIVE/train-llm/data/fa/
+### To continue or reproduce base pretraining
 
-rsync -av --progress data/raw/fa/ /Volumes/DRIVE/train-llm/data/raw/fa/
+Transfer the following data artifacts:
+
+```text
+data/fa/phase4/train.h5
+data/fa/mixed/val.h5
 ```
 
-## 3. On the 5080 machine — verify before continuing development
+`data/fa/tokenizer.json` is useful for inspection and data preparation; the base checkpoint also embeds its tokenizer. To rebuild data instead of copying it, use the 4K Phase-4 commands in `FARSI-DATA.md`—do not run the separate 16K style-controlled packer into the same directory.
+
+### To reproduce either SFT
+
+- QA SFT downloads/caches PQuAD when run, so internet access is needed if it is not already cached.
+- Verse-explanation SFT needs `data/fa/poem_sft/{train,dev}.h5`. To rebuild those files, the raw Ganjoor summaries and a compatible base checkpoint are needed; see `FARSI-DATA.md`.
+
+The prepared Phase-5 file (`data/fa/phase5/train.h5`, about 9.84 GB) is optional: it is not used by the three final checkpoints above. It is required only for a future Phase-5 continuation experiment.
+
+## 3. Copy while preserving paths
+
+Example from an external drive mounted at `/mnt/drive`:
 
 ```bash
-python3 scripts/train_transformer.py --preset tiny --steps 50 --device cuda --amp --amp-dtype bf16   # smoke test CUDA
-python3 - << 'EOF'  # verify checkpoints load
+mkdir -p models/fa/phase4
+rsync -av --progress \
+  /mnt/drive/train-llm/models/fa/phase4/base.pt \
+  /mnt/drive/train-llm/models/fa/phase4/qa.pt \
+  /mnt/drive/train-llm/models/fa/phase4/poem.pt \
+  models/fa/phase4/
+
+rsync -av --progress \
+  /mnt/drive/train-llm/data/fa/phase4/ \
+  data/fa/phase4/
+rsync -av --progress \
+  /mnt/drive/train-llm/data/fa/mixed/val.h5 \
+  data/fa/mixed/val.h5
+rsync -av --progress \
+  /mnt/drive/train-llm/data/fa/poem_sft/ \
+  data/fa/poem_sft/
+```
+
+Run only the copy blocks for the task you need. Check available space first; the three final checkpoints alone need roughly 7.3 GB.
+
+## 4. Verify the copied checkpoints
+
+```bash
+python - <<'PY'
 from src.checkpoint import load_checkpoint, model_config_from_checkpoint
-from src.models.factory import build_model
-import torch
-ckpt = load_checkpoint('models/student_phase4.pt')
-cfg = model_config_from_checkpoint(ckpt)
-m = build_model(cfg); m.load_state_dict(ckpt['model_state_dict']); m.to('cuda').eval()
-print('OK', sum(p.numel() for p in m.parameters()), 'params on', next(m.parameters()).device)
-EOF
+for path in (
+    "models/fa/phase4/base.pt",
+    "models/fa/phase4/qa.pt",
+    "models/fa/phase4/poem.pt",
+):
+    ckpt = load_checkpoint(path, map_location="cpu")
+    cfg = model_config_from_checkpoint(ckpt)
+    print(path, "steps=", ckpt.get("steps"), "arch=", cfg.get("arch"), "vocab=", cfg.get("vocab_size"))
+PY
 ```
 
-Then the next training run (bigger model, ~100–200M params, phase-5 data) is:
+Then try inference, for example:
 
 ```bash
-python3 scripts/train_transformer.py --preset small \
-  --train-path data/fa/phase5/train.h5 --dev-path data/fa/mixed/val.h5 \
-  --out-path models/small_phase5.pt --steps 15000 \
-  --device cuda --amp --amp-dtype bf16
+python scripts/generate_farsi4.py models/fa/phase4/qa.pt \
+  "پایتخت ایران کدام شهر است؟" \
+  --context "تهران، پایتخت و بزرگ‌ترین شهر ایران است."
 ```
 
-(`small` = 13.9M params. For the real 100–200M model, add a custom preset to
-`config/presets.py` — e.g. n_embed 768 / 12 blocks ≈ 85M, n_embed 1024 / 16
-blocks ≈ 200M. The GPU table in README.md is the sizing reference.)
+## 5. Reproduce by retraining
 
-## 4. What's NOT moved (regenerable or disposable)
-
-- `logs/` — training logs ( disposable )
-- `models/*.pt` other than the two above — history; regenerable from recipes in `FARSI-DATA.md` §7
-- `__pycache__`, `.venv`, HF cache (`~/.cache/huggingface`) — rebuilt on demand
-- `data/fa/poetry/`, `data/fa/prose/`, `data/fa/wiki/`, `data/fa/phase2/`, `data/fa/phase3/` — regenerable via `prepare_farsi_data.py --phase {1,2,3}`
+The commands in `llm.md` and `FARSI-DATA.md` rebuild data and train equivalent checkpoints. They do **not** fetch the existing `.pt` files, and GPU/runtime nondeterminism means a retrained checkpoint is not guaranteed to be bit-for-bit identical. Preserve the original files separately if exact checkpoint identity matters.

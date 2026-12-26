@@ -41,7 +41,7 @@ def resized_embeddings(old: BPETokenizer, new: BPETokenizer, weights: torch.Tens
 
 
 def main() -> None:
-    target = Path("models/fa/phase4/init.pt")
+    target = Path("models/fa/phase4_controlled/init.pt")
     if target.exists():
         raise SystemExit(f"Existing initialization: {target}")
     torch.manual_seed(42)

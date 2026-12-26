@@ -22,7 +22,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from config.post_training_config import SFTConfig
 from scripts.generate_text import load_trained_model
-from scripts.prepare_farsi4 import OUT, RAW
+from scripts.prepare_farsi4 import RAW
 from scripts.prepare_farsi_data import normalize
 from scripts.prepare_sft_data import write_packed
 from scripts.prepare_tiny_data import download
@@ -35,6 +35,7 @@ from src.post_training.chat_template import encode_chat
 from src.tokenizer import BPETokenizer, Tokenizer, tokenizer_from_spec
 
 PQUAD = "https://raw.githubusercontent.com/AUT-NLP/PQuAD/b1724102bdb2f00a61c8ca9f81250ceff9db1872/Dataset"
+QA_DATA = Path("data/fa/phase4_qa")
 Row = tuple[list[int], list[int]]
 
 
@@ -136,7 +137,7 @@ def main() -> None:
     if args.out.exists():
         raise SystemExit(f"Existing checkpoint: {args.out}")
     config = model_config_from_checkpoint(load_checkpoint(args.base))
-    cfg = training_config(config, args.base, args.out, OUT, epochs=args.epochs)
+    cfg = training_config(config, args.base, args.out, QA_DATA, epochs=args.epochs)
     tok = tokenizer_from_spec(cfg.tokenizer)
     if not isinstance(tok, BPETokenizer) or tok.n_vocab != cfg.vocab_size:
         raise ValueError("Expected a matching Persian BPE")

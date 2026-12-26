@@ -1,170 +1,97 @@
-# فارسی Data Ledger — `farsi-data`
+# Persian data ledger
 
-Every Persian text source gathered for this project, where it lives on disk, its license, and exactly which stage consumed it (pretraining / tokenizer training / SFT / not-yet-used).
+This file is the source of truth for **data provenance, licenses, preparation, and derived data artifacts** in the Persian training track. Model configurations, training metrics, and final checkpoint locations belong in [`llm.md`](llm.md).
 
-> Last updated: 2024-12-24 — after the phase-4 pretrain + full-data SFT completed.
+> Data and model artifacts under `data/` and `models/` are local, gitignored files. Git contains the preparation code and these instructions, not the artifacts themselves.
 
----
+## Data sources
 
-## 1. Wikipedia (Persian)
-
-| | |
-|---|---|
-| **Source** | `wikimedia/wikipedia` dump `20231101.fa` |
-| **Raw file** | `data/raw/fa/fa.parquet` (284 MB) |
-| **Downloaded by** | `scripts/prepare_farsi_data.py` (`download()` helper, cached) |
-| **Content** | Persian Wikipedia articles, text-only |
-| **Char budget** | Phase 1: 2M chars · Phase 2: 14M chars · Phase 3: 62M chars · Phase 4: **120M chars** |
-| **License** | CC BY-SA 4.0 (Wikimedia terms of use) |
-| **Used for** | **Pretraining** — mixed into every phase |
-
-Encoded subsets (HDF5, flat `int32` token streams + JSONL with `{"url","text"}`):
-
-| Artifact | Tokens | Consumed by |
-|---|---|---|
-| `data/fa/wiki/train.h5` | 639,001 | Baseline experiments |
-| `data/fa/mixed/train.h5` + `val.h5` | 1,881,099 + 216,629 | **Pretraining phase 1** (`models/farsi_13m.pt`, `models/student.pt`) |
-| `data/fa/phase2/train.h5` | 7,179,985 | Pretraining phase 2 |
-| `data/fa/phase3/train.h5` | 25,401,652 | Pretraining phase 3 |
-| `data/fa/phase4/train.h5` | **59,890,139** | **Pretraining phase 4** — current best base model |
-
----
-
-## 2. Ganjoor classical poetry & prose (SQLite)
-
-| | |
-|---|---|
-| **Source** | Ganjoor Desktop 2.81 database — https://github.com/ganjoor/ganjoor-data (CC BY-NC-SA 4.0) |
-| **Raw file** | `data/raw/fa/ganjoor.s3db.zip` (48 MB) |
-| **Contents** | `poet` (72 poets) · `cat` (859 collections) · `poem` (63,791) · `verse` (1,649,240 verses) |
-| **Used for** | **Pretraining** (verse text) + poem URL list for the summary scraper (§4) |
-
-Works encoded into the pretraining phases (all from this DB):
-
-- **Poetry:** Hafez ghazals · Ferdowsi Shahnameh · Rumi Masnavi (+ phase 3 extras: Mowlavi Shams, Nezami's five treasures, Saadi Boostan, Attar Mantegh-oṭ-ṭeyr)
-- **Prose:** Saadi Golestan · Monshi Qelile & Demne · Varavini Marzban-name · Naser Khosrow Safar-name · Attar Tazkerat-ol-Ouliya (+ phase 3 extras: Hojviri Kashf-al-Mahjub, Mowlavi Fihe-ma-fihe, Mowlavi Majāles-e Sabʿa)
-- **Phase 4 (new): every poem of every work in the DB — 750 works, all ~1.64M verses, all positions** via `ganjoor_all_docs()`
-
-| Artifact | Tokens |
-|---|---|
-| `data/fa/poetry/train.h5` + `val.h5` | 639,537 + — |
-| `data/fa/prose/train.h5` + `val.h5` | 602,561 + — |
-| (same text mixed into) `mixed / phase2 / phase3 / phase4` above | see §1 |
-
----
-
-## 3. Tokenizer corpus (BPE)
-
-| | |
-|---|---|
-| **What** | Byte-level BPE, vocab 4,096, trained **from scratch** on the Phase-3 training sample (Wikipedia capped at 6M chars, prose 3M, poetry 4M) |
-| **Spec file** | `data/fa/tokenizer.json` (embedded in every checkpoint under `config.tokenizer`) |
-| **Trained by** | `scripts/prepare_farsi_data.py` / `scripts/prepare_tiny_data.py` (BPE training path) |
-| **Used for** | All pretraining + SFT encoding. `scripts/prepare_poem_sft_data.py` reads it back out of the checkpoint |
-
----
-
-## 4. Ganjoor "برگردان به زبان ساده" couplet summaries 🆕
-
-| | |
-|---|---|
-| **Source** | ganjoor.net poem pages — the per-couplet *"برگردان به زبان ساده"* (modern-Farsi paraphrase) blocks |
-| **Scraped by** | `scripts/scrape_ganjoor_summaries.py` (threaded, 10 workers, resume-safe) |
-| **Raw file** | `data/raw/fa/poem_sft/couplet_summaries.jsonl` (224 MB) |
-| **Rows** | **451,913** (451,790 unique — 123 dupes) from 33,705 poem pages |
-| **Schema** | `{"poet", "poem_title", "poem_url", "verse", "summary"}` |
-| **License** | Site content © Ganjoor; summaries are a mix of human-written (~20.8k) and AI-generated (~358k, prefix `هوش مصنوعی:` — kept, prefix stripped) |
-| **Used for** | **SFT** (see §6) |
-
-Coverage by poet:
-
-| Poet | Pairs |
-|---|---|
-| عطار (Attar) | 101,507 |
-| صائب تبریزی (Saeb Tabrizi) | 79,826 |
-| مولوی (Rumi) | 66,910 |
-| فردوسی (Ferdowsi) | 34,488 |
-| جامی (Jami) | 28,791 |
-| نظامی (Nezami) | 27,792 |
-| عبید زاکانی (Obeyd Zakani) | 26,607 |
-| سنایی (Sanai) | 25,994 |
-| خاقانی (Khaqani) | 17,438 |
-| سعدی (Saadi) | 16,815 |
-| ناصرخسرو (Naser Khosrow) | 11,002 |
-| خواجوی کرمانی (Khaju Kermani) | 8,840 |
-| حافظ (Hafez) | 4,807 |
-| باباطاهر (Baba Taher) | 764 |
-| فایز (Faez) | 224 |
-| خلیل‌الله خلیلی (Khalilollah Khalili) | 108 |
-
----
-
-## 4b. PersianML/persian-text-corpus (phase 5 web text) 🆕
-
-| | |
-|---|---|
-| **Source** | https://huggingface.co/datasets/PersianML/persian-text-corpus (MIT license) |
-| **What** | 24.6 GB, 28 parquet shards, ~14.7M scraped Persian web documents (articles, essays, news), single `text` column, mean ~2,000 chars/doc |
-| **Quality measured** | 96.6% pass our quality filter on a 200k-row sample; 88% usable+unique across shards 0–6 (433k of 3.67M dropped) |
-| **Used for** | **Pretraining phase 5** |
-| **Script** | `scripts/prepare_phase5_data.py` (shards 0–6 so far; rest of the 28 available for phase 6+) |
-
-Encoded: `data/fa/phase5/train.h5` — **2,460,866,283 tokens** (3.14M web docs + Ganjoor ×2), the current largest pretraining set (~40× phase 4). |
-
-## 5. Downloaded-but-unused (candidates for later stages)
-
-| Source | File | Rows | Notes |
+| Source | Raw artifact / preparation | Use and status | License / redistribution note |
 |---|---|---|---|
-| kakooch/ganjoor-processed (`poems.jsonl`) | `data/raw/fa/poem_sft/poems.jsonl` (196 MB) | 112,416 poems | Full-text poems by 72 poets; overlaps §2. Could extend pretraining verse quota |
-| ysn-rfd Persian instruction ShareGPT | `data/raw/fa/poem_sft/sharegpt_fa_instruction.json` | 5,654 | General Persian Q→A (not poem-specific). ~400 mention poetry. Candidate for general-assistant SFT mixing |
-| ErfanMoosaviMonazzah/persian-instructions (Aya, Persian subset) | `data/raw/fa/poem_sft/aya_persian.parquet` | 1,578 | General Persian instructions. Same use as above |
-| PQuAD (AUT-NLP) | downloaded on demand by `scripts/sft_farsi4.py` | ~90k QA | Persian SQuAD-style reading comprehension. Used by the (not yet run) phase-4 QA pipeline |
-| fa.wikisource.org | — (not scraped) | — | Classical editions, e.g. Qazvini-Ghani Divan-e Hafez; only poem text there, no paraphrase — Ganjoor summaries (§4) are a better fit |
+| [Persian Wikipedia](https://huggingface.co/datasets/wikimedia/wikipedia), dump `20231101.fa` | `data/raw/fa/fa.parquet`; downloaded/cached by `scripts/prepare_farsi_data.py` | Pretraining phases 1–4; Phase 4 uses a 120M-character budget | CC BY-SA 4.0; retain attribution and comply with share-alike terms. |
+| [Ganjoor Desktop](https://github.com/ganjoor/desktop/releases/tag/v2.81) database | `data/raw/fa/ganjoor.s3db.zip`; used by `scripts/prepare_farsi_data.py`, `scripts/prepare_farsi4.py`, and `scripts/prepare_phase5_data.py` | Classical poetry and prose for pretraining; source poem URLs for the summary scraper | Ganjoor data is identified as CC BY-NC-SA 4.0 in its project materials. Check the source terms before redistributing derivatives. |
+| Ganjoor.net “برگردان به زبان ساده” couplet summaries | `data/raw/fa/poem_sft/couplet_summaries.jsonl`; `scripts/scrape_ganjoor_summaries.py` | Poem-explanation SFT; 451,913 scraped rows, 451,790 unique. The collection mixes contributor-written and AI-generated summaries; the scraper/ledger records the details. | Website content has separate rights/terms from the Ganjoor Desktop database. Do not assume it is freely redistributable; review its terms before sharing data or model weights. |
+| [PersianML/persian-text-corpus](https://huggingface.co/datasets/PersianML/persian-text-corpus) | `scripts/prepare_phase5_data.py --shards 0-6`; output `data/fa/phase5/` | Phase-5 web/news text corpus is prepared, **but has not been used to continue the 207M base model**. Seven of 28 shards were used. | Dataset card declares MIT. Preserve source attribution and verify upstream card/revision when rebuilding. |
+| [PQuAD](https://github.com/AUT-NLP/PQuAD) | Downloaded on demand by `scripts/sft_farsi4.py` into `data/raw/fa/pquad/Dataset/` | Extractive passage-QA SFT. The current 256-token setup uses 16,502 answerable training examples that fit and samples 512 validation examples. | Source project identifies CC BY-SA 4.0. Retain attribution/share-alike notices as required. |
+| [kakooch/ganjoor-processed](https://huggingface.co/datasets/kakooch/ganjoor-processed) | `data/raw/fa/poem_sft/poems.jsonl` | Downloaded candidate; not part of the current 207M base or SFT recipes. | Check the dataset card and underlying source terms before reuse or redistribution. |
+| Persian ShareGPT instructions; Persian subset of Aya | `data/raw/fa/poem_sft/sharegpt_fa_instruction.json`, `aya_persian.parquet` | Downloaded candidates; not used in the current final checkpoints. | Follow each dataset card and upstream-source terms. |
 
----
+The precise Ganjoor Desktop source revision, PersianML shard range, and PQuAD URL revision are pinned in the corresponding preparation scripts. When the scripts or source revisions change, update this ledger in the same commit.
 
-## 6. How each stage consumed the data
+## Tokenizer
 
-### Pretraining (`scripts/train_transformer.py`)
-Flat token streams from §1+§2, encoded with §3 BPE. Checkpoints in `models/`:
+The current 200M base uses `data/fa/tokenizer.json`, a byte-level BPE with **4,096 vocabulary entries** (3,839 merges plus byte tokens and the end-of-text token). Its tokenizer spec is also stored in each checkpoint. EOT is ID 4095 for this tokenizer.
 
-| Checkpoint | Arch | Params | Data | Dev loss |
-|---|---|---|---|---|
-| `models/student.pt` | student | 3.4M | mixed (phase 1), 20 steps | — |
-| `models/farsi_13m.pt` | 13m | 1.3M | mixed, 4,800 steps | 5.52 |
-| `models/farsi_13m_phase3.pt` / `_phase3v2.pt` | 13m | 1.3M | phase 3, 5,000 steps | 5.60 / 5.59 |
-| `models/student_phase3.pt` | student | 3.4M | phase 3, 5,000 steps | 4.97 |
-| `models/student_phase4.pt` | student | 3.4M | **phase 4**, 15,000 steps (~2.6 epochs) | **4.47** ← best base |
+The style-controlled experiment uses a different **16,384-token** tokenizer with style control tokens. Keep those vocabularies and their HDF5 outputs separate.
 
-### SFT — poem interpreter (`scripts/prepare_poem_sft_data.py` + `scripts/train_poem_sft.py`)
-- **Data:** §4 pairs → chat format via `encode_chat` (user: *"این بیت را به فارسی ساده تفسیر کن: …"*, assistant: summary). Prompt-masked loss on assistant tokens only.
-- **Packed (full scrape):** `data/fa/poem_sft/train.h5` (441,639 rows × 256) + `dev.h5` (9,013 rows, 2% split). 450,652 usable of 451,913 scraped (1,261 too long for ctx 256).
-- **Training runs:**
-  - v1 (partial 380k data): `student_phase3.pt` → 3k + 8k steps → `student_phase3_sft2.pt`, dev **3.56**
-  - v2 (**full data, fresh phase-4 base**): `student_phase4.pt` → 12,000 steps, batch 64 → `models/student_phase4_sft.pt`, dev **3.06** ← current best
+## Derived datasets and which runs used them
 
----
+| Artifact | Contents | Consumed by / state |
+|---|---|---|
+| `data/fa/mixed/{train,val}.h5` | Phase-1 mixed stream and held-out validation stream; the validation stream has 216,629 tokens | Base-model validation for the 207M run; also the held-out source set for later data preparation. |
+| `data/fa/phase4/train.h5` | 59,890,139-token stream, 4,096-token BPE | **Used by `models/fa/phase4/base.pt`**, the 207,653,888-parameter base model. This is the 4K-vocabulary Phase-4 workflow. |
+| `data/fa/phase4_controlled/{train,val}.h5` | 16,384-token style-controlled corpus; source control tokens are prepended to 256-token windows | Optional/older style-control workflow built by `scripts/prepare_farsi4.py`; not the dataset used by the 207M base. |
+| `data/fa/phase5/train.h5` and `train.jsonl` | 2,460,866,283 tokens from PersianML shards 0–6 plus Ganjoor text repeated twice | **Prepared only**; no Phase-5 continuation checkpoint exists yet. |
+| `data/fa/poem_sft/{train,dev}.h5` | 441,639 training rows and 9,013 dev rows; 256-token rows with `tokens` and `loss_mask` | Used by `models/fa/phase4/poem.pt`. Each example is a **single verse/couplet → simple modern Persian explanation/paraphrase** chat task. It is not a general prose-modernization or literary-Q&A dataset. |
+| `data/fa/phase4_qa/{qa_train,qa_val}.h5` | Generated by the QA SFT script; packed tokens plus assistant-answer loss masks | Used transiently by `scripts/sft_farsi4.py`; can be regenerated from the cached/downloadable PQuAD source. |
 
-## 7. Reproduce everything
+### Important: there are two Phase-4 builders
 
-(All pretraining uses `KMP_DUPLICATE_LIB_OK=TRUE` on this laptop's Homebrew Python.)
+These are distinct experiments and must not overwrite one another:
+
+1. **4K vocabulary, 200M base:** `scripts/prepare_farsi_data.py --phase 4` writes `data/fa/phase4/train.h5`. This is the data used for `models/fa/phase4/base.pt`.
+2. **16K vocabulary, style controls:** `scripts/prepare_farsi4.py {tokenizer,collect,pack}` writes `data/fa/phase4_controlled/`. Its model outputs are under `models/fa/phase4_controlled/`.
+
+The output paths were separated so the two builders can no longer silently replace each other’s tokenizer or token stream.
+
+## Rebuild data
+
+Run commands from the repository root in the project virtual environment. Requirements include the project dependencies plus `pyarrow`; Phase 5 additionally needs `huggingface_hub`.
+
+### 4K Phase-4 data for the 207M base
 
 ```bash
-# 1. Pretraining data (phases 1–3)
-python3 scripts/prepare_farsi_data.py --phase 3          # also writes tokenizer if missing
-
-# 2. Pretrain the base
-python3 scripts/prepare_farsi_data.py --phase 4
-python3 scripts/train_transformer.py --preset student \
-  --train-path data/fa/phase4/train.h5 --dev-path data/fa/mixed/val.h5 \
-  --out-path models/student_phase4.pt --steps 15000 --eval-every 1000
-
-# 3. Scrape couplet summaries (resumable, ~10 workers)
-python3 scripts/scrape_ganjoor_summaries.py
-
-# 4. Build + train the poem interpreter
-python3 scripts/prepare_poem_sft_data.py --base models/student_phase3.pt
-python3 scripts/train_poem_sft.py --base models/student_phase4.pt \
-  --steps 12000 --batch-size 64 --lr 8e-5 --eval-every 1500 \
-  --out models/student_phase4_sft.pt
+python scripts/prepare_farsi_data.py --phase 1  # tokenizer + mixed train/validation; source downloads are cached
+python scripts/prepare_farsi_data.py --phase 4  # data/fa/phase4/train.h5
 ```
+
+This requires the source downloads used by the script (Persian Wikipedia and Ganjoor). `--phase 1` is needed to create the 4K tokenizer and held-out `mixed/val` used by Phase 4.
+
+### Optional 16K style-controlled Phase 4
+
+```bash
+python scripts/prepare_farsi_data.py --phase 1
+python scripts/prepare_farsi_data.py --phase 2
+python scripts/prepare_farsi_data.py --phase 3
+python scripts/prepare_farsi4.py tokenizer
+python scripts/prepare_farsi4.py collect
+python scripts/prepare_farsi4.py pack
+```
+
+The three earlier phases supply the Phase-3 checkpoint-era training sample and held-out documents used by this separate pipeline. Outputs go under `data/fa/phase4_controlled/`.
+
+### Phase-5 corpus
+
+```bash
+uv pip install pyarrow huggingface_hub
+python scripts/prepare_phase5_data.py --shards 0-6
+```
+
+This requires the 4K tokenizer, the mixed validation JSONL for de-duplication, and the local Ganjoor database. Output is a derived dataset—not a trained model.
+
+### Poem explanation SFT data
+
+```bash
+python scripts/scrape_ganjoor_summaries.py
+python scripts/prepare_poem_sft_data.py --base models/fa/phase4/base.pt
+```
+
+The scraper is resumable. Rebuilding the packed data needs the raw summaries and a checkpoint with the desired tokenizer/context configuration. See [`llm.md`](llm.md) for the actual training command and results.
+
+### PQuAD QA data
+
+No separate preprocessing command is required: `scripts/sft_farsi4.py` downloads/caches PQuAD and writes the packed files under `data/fa/phase4_qa/` when it runs.
+
+## Data and model distribution
+
+The raw data and derived HDF5 files are gitignored. The final `.pt` checkpoints are also gitignored and approximately 2.4 GB each because they contain training state. **Do not add them to ordinary Git.** To reproduce the runs on another machine, transfer the required data artifacts and checkpoints using an external drive or a model/artifact host; alternatively, rebuild the data and retrain using the recipes in [`llm.md`](llm.md). Check source licensing before publishing derived datasets or model weights.

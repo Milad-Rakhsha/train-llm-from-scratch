@@ -2,8 +2,8 @@
 # Continue the expanded Phase 3 model for one pass over the weighted Phase 4 stream.
 # From the repository root, prepare the data and run scripts/init_farsi4.py first.
 set -euo pipefail
-data=data/fa/phase4
-out=models/fa/phase4
+data=data/fa/phase4_controlled
+out=models/fa/phase4_controlled
 if [[ -e "$out/base.pt" ]]; then
     echo "Existing final checkpoint: $out/base.pt" >&2
     exit 1
